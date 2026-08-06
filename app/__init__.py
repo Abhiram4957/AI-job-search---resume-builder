@@ -1,0 +1,1 @@
+"""AgentHire backend application package."""

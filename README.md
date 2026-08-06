@@ -1,186 +1,213 @@
-# AI Job Search and Resume Builder
+# AgentHire 🚀
+> **Autonomous Multi-Agent Job Application & Resume Optimization Platform**
 
-This project helps automate the early part of a job search workflow. It reads a base resume PDF, uses the Groq API to structure the profile, scrapes matching jobs from public job portals, creates tailored `.docx` resumes for each role, and logs everything in an Excel sheet for manual review.
+AgentHire is an end-to-end, production-grade AI platform designed to automate and optimize the job application lifecycle. Powered by a **LangGraph** multi-agent orchestration architecture, **FastAPI**, **React 19**, and **Tailwind CSS**, AgentHire parses candidate resumes, scrapes job postings, analyzes job descriptions, computes multi-dimensional ATS match scores, tailors resumes per role, conducts AI critic quality reviews, compiles downloadable DOCX/PDF resumes, and tracks applications in a real-time analytics dashboard.
 
-The project is designed to speed up job discovery and resume customization, while still keeping the final application step in your control.
+---
 
-## Features
+## 📚 Documentation Quick Links
 
-- Extracts text from a base resume PDF using `pdfplumber`
-- Uses Groq to analyze the resume into structured sections
-- Searches jobs using configurable keywords and locations
-- Scrapes public listings from Internshala, Indeed, Naukri, TimesJobs, and a basic Glassdoor fallback
-- Generates job-specific `.docx` resumes using `python-docx`
-- Logs discovered roles and generated resume paths into `data/applications.xlsx`
-- Avoids duplicate entries by checking existing application URLs
-- Writes runtime logs to `logs/agent.log`
+- 📐 **[Architecture Diagrams (DIAGRAMS.md)](file:///c:/Users/abhir/OneDrive/Desktop/resume_builder/DIAGRAMS.md)**
+- 🏗️ **[System Architecture Details (ARCHITECTURE.md)](file:///c:/Users/abhir/OneDrive/Desktop/resume_builder/ARCHITECTURE.md)**
+- 📖 **[API Reference (API_DOCUMENTATION.md)](file:///c:/Users/abhir/OneDrive/Desktop/resume_builder/API_DOCUMENTATION.md)**
+- 🗄️ **[Database Schema & ERD (DATABASE.md)](file:///c:/Users/abhir/OneDrive/Desktop/resume_builder/DATABASE.md)**
+- 💻 **[Developer Setup Guide (DEVELOPER_GUIDE.md)](file:///c:/Users/abhir/OneDrive/Desktop/resume_builder/DEVELOPER_GUIDE.md)**
 
-## Tech Stack
+---
 
-- Python
-- Groq API
-- Requests
-- Beautiful Soup
-- pdfplumber
-- python-docx
-- pandas / openpyxl
+## 📌 Problem Statement
 
-## Project Structure
+Job seekers face significant hurdles in today's competitive market:
+1. **Manual Customization Overhead**: Tailoring resumes for dozens of job applications is tedious and time-consuming.
+2. **Opaque ATS Filtering**: Applicant Tracking Systems (ATS) reject up to 75% of resumes due to missing keywords, non-standard formatting, or poor skill alignment.
+3. **Lack of Objective Quality Control**: Applicants rarely receive constructive feedback on why their resume fails ATS screeners before submission.
+4. **Disjointed Tracking**: Managing applied roles, recruiters, interview dates, and tailored resume versions across spreadsheets is error-prone.
 
-```text
-resume_builder/
-|-- data/
-|   |-- tailored_resumes/
-|   |-- applications.xlsx
-|-- logs/
-|   |-- agent.log
-|-- src/
-|   |-- job_scraper.py
-|   |-- llm_utils.py
-|   |-- resume_parser.py
-|   |-- resume_tailor.py
-|   |-- storage.py
-|-- launcher.py
-|-- main.py
-|-- requirements.txt
-|-- .env.example
+---
+
+## 💡 Solution
+
+AgentHire solves this by combining specialized AI micro-services with a **LangGraph StateGraph Planner Agent**:
+- **Automated Resume Parsing**: Extracts structured candidate profiles from raw PDF uploads.
+- **Job Scraping & JD Analysis**: Aggregates job postings and parses required skills, preferred qualifications, and keywords using LLMs.
+- **ATS Scoring Engine**: Evaluates candidate-job compatibility across Skill Match, Keyword Match, Experience Match, and Education Match.
+- **Tailored Resume Generator**: Re-orders projects, highlights role-relevant achievements, and generates optimized summaries.
+- **AI Resume Critic**: An independent evaluator that scores grammar, readability, keyword coverage, and hallucination safety before generating output files.
+- **End-to-End Orchestration**: A single-click workflow that coordinates all nodes sequentially with retry logic and state persistence.
+
+---
+
+## ✨ Key Features
+
+- 📄 **PDF Resume Parsing**: Auto-extracts skills, experience, education, projects, achievements, and links.
+- 🔍 **Job Board Scraping**: Collects job listings by keywords and location from supported job boards.
+- 🎯 **Deep JD Analysis**: Structuring required/preferred skills, technologies, soft skills, responsibilities, and seniority.
+- 📊 **Multi-Dimensional ATS Scoring**: Calculates weighted overall score (0-100%) and categorizes missing vs. matching skills.
+- ✍️ **Resume Optimization**: Re-summarizes and aligns candidate bullet points specifically for target roles.
+- 🕵️ **Independent AI Critic**: Reviews optimized content for readability, grammar, ATS compatibility, and factual consistency.
+- 📥 **Export to DOCX & PDF**: Generates formatted, ATS-compliant resume documents.
+- 📌 **Application Tracker**: Kanban-style application manager with recruiter info, follow-up dates, notes, and analytics.
+- 🤖 **LangGraph Planner Pipeline**: Automated execution engine with node duration logging and step retries.
+- 📊 **Real-time SaaS Dashboard**: Key metric cards, trend charts, score distributions, and activity feeds.
+
+---
+
+## 🤖 AI Agents & Multi-Agent Architecture
+
+```mermaid
+graph TD
+    User([User / API Request]) --> Planner[LangGraph Planner Agent]
+    
+    subgraph Multi-Agent Pipeline
+        Planner --> Node1[1. Candidate Node]
+        Planner --> Node2[2. Job Analysis Node]
+        Planner --> Node3[3. ATS Analysis Node]
+        Planner --> Node4[4. Resume Optimization Node]
+        Planner --> Node5[5. Resume Critic Node]
+        Planner --> Node6[6. Resume Generator Node]
+        Planner --> Node7[7. Application Tracker Node]
+    end
+
+    Node1 --> DB[(Database)]
+    Node2 --> Groq[Groq / LLM Service]
+    Node3 --> Groq
+    Node4 --> Groq
+    Node5 --> Groq
+    Node6 --> DocxEngine[DOCX / PDF Engine]
+    Node7 --> DB
 ```
 
-## How It Works
+For full sequence, state diagram, and component diagrams, see **[DIAGRAMS.md](file:///c:/Users/abhir/OneDrive/Desktop/resume_builder/DIAGRAMS.md)**.
 
-1. The app finds the first resume PDF in the `data/` folder.
-2. It extracts the raw text and sends it to Groq for structured profile analysis.
-3. It searches job boards using the keywords and locations from `.env`.
-4. For each new job, it asks Groq to tailor the resume content to that role.
-5. It saves a tailored `.docx` resume in `data/tailored_resumes/`.
-6. It logs the result to `data/applications.xlsx` for manual follow-up.
+---
 
-## Local Setup
+## 🛠️ Tech Stack
+
+### **Backend**
+- **Framework**: FastAPI 0.115.6 (Python 3.11)
+- **Agent Orchestration**: LangGraph 0.2.45
+- **LLM Integration**: Groq API (`llama-3.3-70b-versatile`)
+- **Database & ORM**: SQLite / PostgreSQL with SQLAlchemy 2.0 & Alembic 1.14
+- **PDF & Document Processing**: `pdfplumber`, `python-docx`
+- **Web Scraping**: BeautifulSoup4, `requests`
+
+### **Frontend**
+- **Framework**: React 19 + TypeScript + Vite
+- **Styling**: Tailwind CSS + shadcn/ui components + Framer Motion
+- **State & Data Fetching**: TanStack Query (React Query v5) + Axios
+- **Charts**: Recharts
+- **Icons**: Lucide Icons
+
+---
+
+## 📁 Folder Structure
+
+```
+resume_builder/
+├── app/                        # FastAPI Backend Application
+│   ├── api/v1/                 # REST API Routers
+│   ├── core/                   # Configuration & Logging
+│   ├── db/                     # Database Session & Initialization
+│   ├── models/                 # SQLAlchemy Database Models
+│   ├── planner/                # LangGraph StateGraph Execution Pipeline
+│   ├── schemas/                # Pydantic Schemas (Request / Response Validation)
+│   └── services/               # Core Business Logic Layer
+├── frontend/                   # React 19 + Vite Frontend Application
+│   ├── public/
+│   ├── src/
+│   │   ├── components/         # UI Components, Cards, Layouts, Navigation
+│   │   ├── context/            # Theme & Context Providers
+│   │   ├── hooks/              # TanStack Query Custom Hooks
+│   │   ├── pages/              # 11 Connected Dashboard & Workflow Pages
+│   │   ├── services/           # Axios API Service Layer
+│   │   └── types/              # TypeScript Types & Interfaces
+│   ├── Dockerfile              # Multi-stage Frontend Docker Build
+│   ├── nginx.conf              # Production Nginx Config with Reverse Proxy
+│   └── vite.config.ts          # Vite Configuration with API Proxy
+├── scripts/                    # Production Shell & Startup Scripts
+│   └── start-backend.sh
+├── Dockerfile                  # Production Backend Dockerfile
+├── docker-compose.yml          # Production Container Orchestration
+├── requirements.txt            # Python Dependencies
+├── alembic.ini                 # Database Migration Configuration
+└── README.md
+```
+
+---
+
+## 💻 Local Development Setup
 
 ### Prerequisites
+- Python 3.11+
+- Node.js 20+
+- Git
 
-- Python 3.10 or newer
-- `pip`
-- Internet access for job scraping and Groq API calls
-- A Groq API key
-
-### 1. Clone the repository
-
+### 1. Backend Setup
 ```bash
+# Clone the repository
 git clone https://github.com/Abhiram4957/AI-job-search---resume-builder.git
-cd AI-job-search---resume-builder
-```
+cd resume_builder
 
-### 2. Create a virtual environment
-
-Windows:
-
-```bash
+# Create virtual environment
 python -m venv venv
-venv\Scripts\activate
-```
+source venv/bin/activate  # On Windows: venv\Scripts\activate
 
-macOS/Linux:
-
-```bash
-python3 -m venv venv
-source venv/bin/activate
-```
-
-### 3. Install dependencies
-
-```bash
+# Install dependencies
 pip install -r requirements.txt
-```
 
-### 4. Create a `.env` file
-
-Copy `.env.example` to `.env` and update the values:
-
-```bash
-copy .env.example .env
-```
-
-macOS/Linux:
-
-```bash
+# Configure environment variables
 cp .env.example .env
+
+# Run FastAPI dev server
+uvicorn app.main:app --reload --port 8000
 ```
+Backend API will be accessible at `http://127.0.0.1:8000` (Docs: `http://127.0.0.1:8000/docs`).
 
-If neither command is available, create `.env` manually with the same keys.
+### 2. Frontend Setup
+```bash
+cd frontend
 
-Example:
+# Install node dependencies
+npm install
 
-```env
-GROQ_API_KEY=your_groq_api_key_here
-SEARCH_KEYWORDS=software engineer, software developer, data analyst
-LOCATION=Hyderabad, Remote
-MAX_JOBS_PER_SITE=5
+# Start Vite dev server
+npm run dev
 ```
+Frontend UI will be accessible at `http://localhost:5173`.
 
-### 5. Add your resume PDF
+---
 
-Place your base resume PDF inside the `data/` directory.
+## 🐳 Docker Deployment
 
-Example:
-
-```text
-data/
-|-- my_resume.pdf
-```
-
-The application reads the first PDF it finds in that folder.
-
-### 6. Run the project
-
-Recommended:
+To launch the complete application stack (Backend + Frontend + Nginx Proxy) with health checks:
 
 ```bash
-python launcher.py
+# Build and start all services in detached mode
+docker compose up -d --build
+
+# View container logs
+docker compose logs -f
+
+# Check container health
+docker compose ps
 ```
+- **Web UI**: `http://localhost`
+- **Backend API**: `http://localhost:8000`
 
-Direct run:
+---
 
-```bash
-python main.py
-```
+## 🔑 Environment Variables
 
-## Configuration
+| Variable | Description | Default |
+| :--- | :--- | :--- |
+| `DATABASE_URL` | SQLAlchemy Connection URL | `sqlite:///./data/agenthire.db` |
+| `CORS_ORIGINS` | Permitted browser origins | `http://localhost,http://localhost:3000,http://localhost:5173` |
+| `LOG_LEVEL` | Python logging level (`INFO`, `DEBUG`) | `INFO` |
+| `GROQ_API_KEY` | Groq API key for LLM operations | *(Optional for dev, required for LLM services)* |
+| `GROQ_MODEL` | LLM model identifier | `llama-3.3-70b-versatile` |
 
-Environment variables used by the app:
+---
 
-- `GROQ_API_KEY`: your Groq API key
-- `SEARCH_KEYWORDS`: comma-separated job titles or role keywords
-- `LOCATION`: comma-separated job locations
-- `MAX_JOBS_PER_SITE`: maximum number of jobs to fetch from each source for each keyword/location combination
+## 📜 License
 
-## Output
-
-After a successful run, you should see:
-
-- `data/applications.xlsx`: job tracking sheet with company, role, source, URL, resume path, and status
-- `data/tailored_resumes/`: generated tailored resumes in `.docx` format
-- `logs/agent.log`: execution logs and scraper/debug information
-
-## Notes and Limitations
-
-- This project does not auto-apply to jobs. It prepares the data and tailored resumes for manual application.
-- Job portal HTML can change at any time, so some scrapers may need selector updates.
-- Some sites may block repeated requests or bot-like traffic.
-- The current scraper URLs and defaults are mainly oriented toward India-based job searches.
-- A valid Groq API key is required for resume analysis and tailoring.
-
-## Troubleshooting
-
-- If no jobs are found, try simpler keywords or different locations.
-- If Groq calls fail, confirm that `GROQ_API_KEY` is set correctly in `.env`.
-- If resume generation fails for some jobs, the app will try to save a default resume structure instead.
-- Check `logs/agent.log` for request failures, scraping issues, and runtime errors.
-
-## Future Improvements
-
-- Add unit tests for parsing and storage logic
-- Add a one-command bootstrap script for faster onboarding
-- Improve scraper resilience for anti-bot changes
-- Add filtering or ranking for job relevance
-- Support more export formats and templates
+Distributed under the MIT License. See `LICENSE` for more information.

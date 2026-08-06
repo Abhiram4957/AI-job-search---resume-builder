@@ -1,8 +1,9 @@
 """
 storage.py
 ----------
-Manages logging of every job application attempt to an Excel file.
-Each row captures: company, role, job description, resume path, apply URL, status, source site.
+Manages logging discovered jobs to an Excel file.
+Each row captures: company, role, location, job description, apply URL,
+status, and source site.
 """
 
 import logging
@@ -18,10 +19,10 @@ COLUMNS = [
     "Timestamp",
     "Company",
     "Role",
+    "Location",
     "Source Site",
     "Apply URL",
     "Job Description (Summary)",
-    "Tailored Resume Path",
     "Status",
 ]
 
@@ -32,26 +33,53 @@ def init_excel(excel_path: str) -> pd.DataFrame:
     Returns the DataFrame so new rows can be appended.
     """
     if os.path.exists(excel_path):
-        logger.info(f"Loading existing application log: {excel_path}")
+        logger.info(f"Loading existing job log: {excel_path}")
         df = pd.read_excel(excel_path)
-    else:
-        logger.info(f"Creating new application log: {excel_path}")
-        df = pd.DataFrame(columns=COLUMNS)
-    return df
+        for column in COLUMNS:
+            if column not in df.columns:
+                df[column] = ""
+        return df[COLUMNS]
+
+    logger.info(f"Creating new job log: {excel_path}")
+    return pd.DataFrame(columns=COLUMNS)
+
+
+def load_seen_apply_urls(excel_path: str) -> set[str]:
+    """
+    Returns apply URLs already present in the Excel log so reruns only append
+    newly discovered jobs.
+    """
+    if not os.path.exists(excel_path):
+        return set()
+
+    try:
+        df = pd.read_excel(excel_path)
+    except Exception as e:
+        logger.warning(f"Could not load existing jobs: {e}")
+        return set()
+
+    if "Apply URL" not in df.columns:
+        return set()
+
+    return {
+        str(url).strip()
+        for url in df["Apply URL"].dropna().unique()
+        if str(url).strip()
+    }
 
 
 def log_application(
     excel_path: str,
     company: str,
     role: str,
+    location: str,
     source_site: str,
     apply_url: str,
     job_description_summary: str,
-    tailored_resume_path: str,
-    status: str = "Pending Manual Apply",
+    status: str = "Discovered",
 ):
     """
-    Appends a new row to the Excel log for one job application.
+    Appends a new row to the Excel log for one discovered job.
     Creates the file if it doesn't exist yet.
     """
     df = init_excel(excel_path)
@@ -60,10 +88,10 @@ def log_application(
         "Timestamp": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
         "Company": company,
         "Role": role,
+        "Location": location,
         "Source Site": source_site,
-        "Apply URL": apply_url,
-        "Job Description (Summary)": job_description_summary[:500],  # Cap at 500 chars to keep Excel tidy
-        "Tailored Resume Path": tailored_resume_path,
+        "Apply URL": str(apply_url or "").strip(),
+        "Job Description (Summary)": str(job_description_summary or "")[:500],
         "Status": status,
     }
 
@@ -71,7 +99,7 @@ def log_application(
 
     try:
         df.to_excel(excel_path, index=False)
-        logger.info(f"Logged application: {role} @ {company} → {excel_path}")
+        logger.info(f"Logged job: {role} @ {company} -> {excel_path}")
     except Exception as e:
         logger.error(f"Failed to save Excel log: {e}")
         raise

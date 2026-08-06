@@ -265,7 +265,8 @@ def scrape_glassdoor(keywords: str, location: str = "India", max_jobs: int = 5) 
                 "apply_url": apply_url,
                 "source": "Glassdoor",
             })
-        except:
+        except Exception as error:
+            logger.warning("  [Glassdoor] Error parsing card: %s", error)
             continue
     return jobs
 
@@ -313,7 +314,8 @@ def scrape_timesjobs(keywords: str, location: str = "India", max_jobs: int = 5) 
                 "source": "TimesJobs",
             })
             logger.info(f"  [TimesJobs] Collected: {title} @ {company}")
-        except:
+        except Exception as error:
+            logger.warning("  [TimesJobs] Error parsing card: %s", error)
             continue
     return jobs
 

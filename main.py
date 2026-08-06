@@ -1,181 +1,204 @@
-"""
-AI Job Application Agent - Main Orchestrator
--------------------------------------------
-Uses Groq API for high-speed LLM tasks.
-Self-installs all dependencies on run.
-"""
+"""Job Search Excel Tracker application entry point."""
 
-import sys
-import subprocess
-import os
+from __future__ import annotations
 
-# --- AUTO-DEPENDENCY INSTALLATION ---
-def install_dependencies():
-    required = {
-        "groq": "groq",
-        "pdfplumber": "pdfplumber",
-        "python-docx": "docx",
-        "pandas": "pandas",
-        "openpyxl": "openpyxl",
-        "python-dotenv": "dotenv",
-        "requests": "requests",
-        "beautifulsoup4": "bs4",
-        "lxml": "lxml"
-    }
-    
-    for pkg, import_name in required.items():
-        try:
-            __import__(import_name)
-        except ImportError:
-            print(f">>> Installing missing dependency: {pkg}...")
-            subprocess.check_call([sys.executable, "-m", "pip", "install", pkg])
-
-# Run the installer BEFORE any other imports
-install_dependencies()
-
-# --- NOW START THE MAIN IMPORTS ---
-import re
 import logging
-import time
+import os
+import sys
+from dataclasses import dataclass
 from pathlib import Path
-from dotenv import load_dotenv
-from groq import Groq
 
-# Custom modules
-from src.resume_parser import extract_text_from_pdf, analyze_resume_with_llm
-from src.job_scraper import scrape_all_sites
-from src.resume_tailor import tailor_resume_with_llm, save_resume_as_docx, generate_default_resume_text
-from src.storage import log_application
-import pandas as pd
+try:
+    from dotenv import load_dotenv
 
-# --- LOGGING SETUP ---
-def setup_logging():
-    log_dir = Path("logs")
+    from src.job_scraper import scrape_all_sites
+    from src.storage import load_seen_apply_urls, log_application
+except ImportError as error:
+    logging.basicConfig(level=logging.ERROR, format="%(levelname)s: %(message)s")
+    logging.getLogger(__name__).error(
+        "A required dependency is unavailable (%s). Install project dependencies first: "
+        "python -m pip install -r requirements.txt",
+        error.name or error,
+    )
+    raise SystemExit(1) from error
+
+
+PROJECT_ROOT = Path(__file__).resolve().parent
+DEFAULT_SEARCH_KEYWORDS = "software engineer"
+DEFAULT_LOCATION = "India"
+DEFAULT_MAX_JOBS_PER_SITE = 10
+DEFAULT_LOG_LEVEL = "INFO"
+
+
+class ConfigurationError(ValueError):
+    """Raised when application configuration is invalid."""
+
+
+@dataclass(frozen=True)
+class AppConfig:
+    """Validated configuration required by the job-search workflow."""
+
+    search_keywords: list[str]
+    locations: list[str]
+    max_jobs_per_site: int
+    excel_log_path: Path
+    log_level: int
+
+
+def setup_logging(log_level: int = logging.INFO) -> None:
+    """Configure consistent console and file logging for the application."""
+    log_dir = PROJECT_ROOT / "logs"
     log_dir.mkdir(exist_ok=True)
+
     logging.basicConfig(
-        level=logging.INFO,
+        level=log_level,
         format="%(asctime)s [%(levelname)s] %(name)s - %(message)s",
         handlers=[
             logging.StreamHandler(),
-            logging.FileHandler("logs/agent.log", mode="a", encoding="utf-8")
+            logging.FileHandler(log_dir / "agent.log", mode="a", encoding="utf-8"),
         ],
+        force=True,
     )
 
-setup_logging()
-logger = logging.getLogger("main")
 
-def find_resume_pdf(data_dir: str) -> str:
-    data_path = Path(data_dir)
-    pdfs = list(data_path.glob("*.pdf"))
-    if not pdfs:
-        raise FileNotFoundError(f"No PDF resume found in '{data_dir}'.")
-    return str(pdfs[0])
+logger = logging.getLogger("agenthire.main")
 
-def sanitize_filename(text: str, max_len: int = 40) -> str:
-    clean = re.sub(r"[^\w\s-]", "", text).strip().replace(" ", "_")
-    return clean[:max_len]
 
-def main():
+def _split_env_list(value: str) -> list[str]:
+    return [item.strip() for item in value.split(",") if item.strip()]
+
+
+def _get_log_level(value: str) -> int:
+    normalized_value = value.strip().upper()
+    level = getattr(logging, normalized_value, None)
+    if not isinstance(level, int):
+        allowed_levels = ", ".join(("DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"))
+        raise ConfigurationError(f"LOG_LEVEL must be one of: {allowed_levels}.")
+    return level
+
+
+def _get_positive_integer(name: str, value: str) -> int:
+    try:
+        parsed_value = int(value)
+    except ValueError as error:
+        raise ConfigurationError(f"{name} must be a positive integer; received {value!r}.") from error
+
+    if parsed_value < 1:
+        raise ConfigurationError(f"{name} must be greater than zero; received {parsed_value}.")
+    return parsed_value
+
+
+def load_config() -> AppConfig:
+    """Load and validate environment-based configuration without exposing secrets."""
+    env_path = PROJECT_ROOT / ".env"
+    if env_path.exists():
+        load_dotenv(env_path, override=False)
+    else:
+        logging.getLogger("agenthire.config").info(
+            "No .env file found at %s; using environment values and documented defaults.",
+            env_path,
+        )
+
+    search_keywords = _split_env_list(os.getenv("SEARCH_KEYWORDS", DEFAULT_SEARCH_KEYWORDS))
+    locations = _split_env_list(os.getenv("LOCATION", DEFAULT_LOCATION))
+
+    if not search_keywords:
+        raise ConfigurationError(
+            "SEARCH_KEYWORDS is empty. Set at least one comma-separated search keyword in .env."
+        )
+    if not locations:
+        raise ConfigurationError(
+            "LOCATION is empty. Set at least one comma-separated location in .env."
+        )
+
+    max_jobs_per_site = _get_positive_integer(
+        "MAX_JOBS_PER_SITE",
+        os.getenv("MAX_JOBS_PER_SITE", str(DEFAULT_MAX_JOBS_PER_SITE)),
+    )
+    log_level = _get_log_level(os.getenv("LOG_LEVEL", DEFAULT_LOG_LEVEL))
+
+    return AppConfig(
+        search_keywords=search_keywords,
+        locations=locations,
+        max_jobs_per_site=max_jobs_per_site,
+        excel_log_path=PROJECT_ROOT / "data" / "applications.xlsx",
+        log_level=log_level,
+    )
+
+
+def main() -> None:
+    """Search configured job boards and append newly discovered jobs to Excel."""
+    setup_logging()
+    try:
+        config = load_config()
+    except ConfigurationError as error:
+        logger.error("Configuration error: %s", error)
+        raise
+
+    logging.getLogger().setLevel(config.log_level)
     logger.info("=" * 60)
-    logger.info("  AI Job Application Agent (Groq) - Starting Up")
+    logger.info("AI Job Search Agent - Starting Up")
     logger.info("=" * 60)
+    logger.info(
+        "Configuration loaded: %d keyword(s), %d location(s), %d jobs per source.",
+        len(config.search_keywords),
+        len(config.locations),
+        config.max_jobs_per_site,
+    )
 
-    load_dotenv()
-    api_key = os.getenv("GROQ_API_KEY")
-    search_keywords_str = os.getenv("SEARCH_KEYWORDS", "software engineer")
-    locations_str = os.getenv("LOCATION", "India")
-    max_jobs_per_site = int(os.getenv("MAX_JOBS_PER_SITE", 10))
-    excel_log_path = "data/applications.xlsx"
+    config.excel_log_path.parent.mkdir(exist_ok=True)
+    seen_urls = load_seen_apply_urls(str(config.excel_log_path))
+    newly_discovered_jobs: list[dict] = []
 
-    # Split keywords and locations
-    search_keywords = [k.strip() for k in search_keywords_str.split(",")]
-    locations = [l.strip() for l in locations_str.split(",")]
+    for keyword in config.search_keywords:
+        for location in config.locations:
+            logger.info("Searching for '%s' in '%s'...", keyword, location)
+            found_jobs = scrape_all_sites(keyword, location, config.max_jobs_per_site)
 
-    if not api_key:
-        raise ValueError("GROQ_API_KEY not found in .env file.")
-
-    # LLM Client (Groq)
-    client = Groq(api_key=api_key)
-    logger.info("Groq Client Initialized.")
-
-    # 1. Parse Resume
-    pdf_path = find_resume_pdf("data")
-    raw_resume_text = extract_text_from_pdf(pdf_path)
-    base_profile = analyze_resume_with_llm(raw_resume_text, client)
-    time.sleep(2) # Stability delay
-
-    # 2. Scrape Jobs (Multiple keywords & locations)
-    all_jobs = []
-    
-    # Load existing jobs to avoid duplicates
-    existing_urls = set()
-    if os.path.exists(excel_log_path):
-        try:
-            df_existing = pd.read_excel(excel_log_path)
-            if "Apply URL" in df_existing.columns:
-                existing_urls = set(df_existing["Apply URL"].dropna().unique())
-        except Exception as e:
-            logger.warning(f"Could not load existing applications: {e}")
-
-    for kw in search_keywords:
-        for loc in locations:
-            logger.info(f"Searching for '{kw}' in '{loc}'...")
-            found_jobs = scrape_all_sites(kw, loc, max_jobs_per_site)
             for job in found_jobs:
-                if job.get("apply_url") not in existing_urls:
-                    all_jobs.append(job)
-                    existing_urls.add(job.get("apply_url")) # Avoid same job twice in same run
-                else:
-                    logger.debug(f"Skipping existing job: {job['title']} @ {job['company']}")
+                apply_url = str(job.get("apply_url") or "").strip()
+                if apply_url and apply_url in seen_urls:
+                    logger.debug(
+                        "Skipping existing job: %s @ %s",
+                        job.get("title", "N/A"),
+                        job.get("company", "N/A"),
+                    )
+                    continue
 
-    if not all_jobs:
-        logger.warning("No jobs found matching your criteria.")
+                newly_discovered_jobs.append(job)
+                if apply_url:
+                    seen_urls.add(apply_url)
+
+    if not newly_discovered_jobs:
+        logger.warning("No new jobs found. Existing Excel entries were skipped.")
         return
 
-    # 3. Process each job
-    processed_count = 0
-    total_to_process = len(all_jobs)
-    for i, job in enumerate(all_jobs, start=1):
-        logger.info(f"[{i}/{total_to_process}] Processing {job['title']} @ {job['company']}")
-        
-        safe_title = sanitize_filename(job.get("title", "role"))
-        safe_company = sanitize_filename(job.get("company", "company"))
-        resume_filename = f"{safe_company}_{safe_title}.docx"
-        resume_output_path = str(Path("data/tailored_resumes") / resume_filename)
-
-        try:
-            tailored_text = tailor_resume_with_llm(base_profile, job, client)
-            save_resume_as_docx(tailored_text, base_profile, job, resume_output_path)
-            status = "Pending Manual Apply"
-            processed_count += 1
-            time.sleep(1) # Groq is very fast, but let's be safe
-        except Exception as e:
-            logger.error(f"Failed to tailor resume for {job['title']}: {e}")
-            logger.info("Falling back to default resume structure...")
-            try:
-                default_text = generate_default_resume_text(base_profile)
-                save_resume_as_docx(default_text, base_profile, job, resume_output_path)
-                status = "Default Resume (Tailoring Failed)"
-                processed_count += 1
-            except Exception as e2:
-                logger.error(f"Critical failure: could not even save default resume: {e2}")
-                resume_output_path = "Failed"
-                status = "Critical Failure"
-
+    for index, job in enumerate(newly_discovered_jobs, start=1):
+        logger.info(
+            "[%d/%d] Logging %s @ %s",
+            index,
+            len(newly_discovered_jobs),
+            job.get("title", "N/A"),
+            job.get("company", "N/A"),
+        )
         log_application(
-            excel_path=excel_log_path,
+            excel_path=str(config.excel_log_path),
             company=job.get("company", "N/A"),
             role=job.get("title", "N/A"),
+            location=job.get("location", "N/A"),
             source_site=job.get("source", "N/A"),
             apply_url=job.get("apply_url", "N/A"),
             job_description_summary=job.get("description", "N/A"),
-            tailored_resume_path=resume_output_path,
-            status=status
+            status="Discovered",
         )
 
     logger.info("=" * 60)
-    logger.info(f"DONE! Processed {processed_count} applications. Check data/applications.xlsx")
+    logger.info("DONE! Logged %d new jobs. Check data/applications.xlsx", len(newly_discovered_jobs))
     logger.info("=" * 60)
 
+
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except ConfigurationError:
+        sys.exit(2)
